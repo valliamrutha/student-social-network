@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import cors from "cors";
@@ -107,16 +108,22 @@ export async function startServer() {
   const mongoUri = process.env.MONGO_URI;
 
   if (!mongoUri) {
-    console.error("Fatal: MONGO_URI is missing in server/.env.");
+    console.error("Fatal: MONGO_URI is missing in environment variables.");
     process.exit(1);
   }
 
+  if (process.env.NODE_ENV === "production" && !process.env.CLIENT_URL) {
+    console.warn(
+      "Warning: CLIENT_URL is not set; browser CORS requests will be blocked until CLIENT_URL is configured."
+    );
+  }
+
   try {
-    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 8000 });
+    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 15000 });
     console.log("Connected to MongoDB successfully!");
 
     return app.listen(PORT, () => {
-      console.log(`CircleUp server running on http://localhost:${PORT}`);
+      console.log(`CircleUp server listening on port ${PORT}`);
     });
   } catch (error) {
     console.error("Fatal: MongoDB connection failed:", error.message);
@@ -124,8 +131,8 @@ export async function startServer() {
   }
 }
 
-const currentFile = fileURLToPath(import.meta.url);
-const entryFile = process.argv[1] ? path.resolve(process.argv[1]) : "";
+const currentFile = fs.realpathSync(fileURLToPath(import.meta.url));
+const entryFile = process.argv[1] ? fs.realpathSync(path.resolve(process.argv[1])) : "";
 if (currentFile === entryFile) {
   startServer();
 }
