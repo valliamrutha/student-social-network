@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { apiRequest } from "../api";
+import { validatePasswordStrength } from "../validation";
 
 function SettingsPage({ user, onUserUpdated, onAccountDeleted }) {
   const [profileVisibility, setProfileVisibility] = useState(
@@ -57,8 +58,9 @@ function SettingsPage({ user, onUserUpdated, onAccountDeleted }) {
       setPwError("Please fill in your current and new password.");
       return;
     }
-    if (newPassword.length < 6) {
-      setPwError("New password must be at least 6 characters.");
+    const passwordError = validatePasswordStrength(newPassword);
+    if (passwordError) {
+      setPwError(passwordError);
       return;
     }
     if (newPassword !== confirmPassword) {

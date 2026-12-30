@@ -2,14 +2,19 @@ import express from "express";
 import Notification from "../models/Notification.js";
 import User from "../models/User.js";
 import {
+  createLoginRateLimiter,
   createSessionToken,
   formatSafeUser,
   hashPassword,
+  isValidEmail,
   requireAuth,
+  SESSION_DURATION_MS,
+  validatePasswordStrength,
   verifyPassword,
 } from "../utils/auth.js";
 
 const router = express.Router();
+export const loginRateLimiter = createLoginRateLimiter();
 
 // POST /api/auth/register - Create a new student account
 router.post("/register", async (req, res) => {
@@ -20,12 +25,13 @@ router.post("/register", async (req, res) => {
       return res.status(400).json({ error: "Name, email, and password are required." });
     }
 
-    if (!email.includes("@")) {
+    if (!isValidEmail(email)) {
       return res.status(400).json({ error: "Please enter a valid email address." });
     }
 
-    if (password.length < 6) {
-      return res.status(400).json({ error: "Password must be at least 6 characters." });
+    const passwordError = validatePasswordStrength(password);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError });
     }
 
     const cleanEmail = email.toLowerCase().trim();
@@ -36,6 +42,7 @@ router.post("/register", async (req, res) => {
 
     const passwordHash = hashPassword(password);
     const token = createSessionToken();
+    const sessionExpiresAt = new Date(Date.now() + SESSION_DURATION_MS);
 
     const cleanInterests = Array.isArray(interests)
       ? interests.map((item) => String(item).trim()).filter(Boolean)
@@ -48,6 +55,7 @@ router.post("/register", async (req, res) => {
       major: major?.trim() || "Computer Science Student",
       interests: cleanInterests,
       sessionToken: token,
+      sessionExpiresAt,
     });
 
     await Notification.create({
@@ -66,7 +74,7 @@ router.post("/register", async (req, res) => {
 });
 
 // POST /api/auth/login - Verify credentials and start a session
-router.post("/login", async (req, res) => {
+router.post("/login", loginRateLimiter, async (req, res) => {
   try {
     const { email, password } = req.body;
 
@@ -85,7 +93,10 @@ router.post("/login", async (req, res) => {
 
     const token = createSessionToken();
     user.sessionToken = token;
+    user.sessionExpiresAt = new Date(Date.now() + SESSION_DURATION_MS);
     await user.save();
+
+    req.resetLoginRateLimit?.();
 
     res.json({
       token,
@@ -100,6 +111,7 @@ router.post("/login", async (req, res) => {
 router.post("/logout", requireAuth, async (req, res) => {
   try {
     req.user.sessionToken = "";
+    req.user.sessionExpiresAt = null;
     await req.user.save();
     res.json({ ok: true, message: "Logged out successfully." });
   } catch (error) {

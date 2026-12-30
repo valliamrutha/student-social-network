@@ -101,6 +101,10 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    sessionExpiresAt: {
+      type: Date,
+      default: null,
+    },
   },
   { timestamps: true }
 );

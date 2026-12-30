@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import cors from "cors";
 import "dotenv/config";
 import express from "express";
@@ -22,28 +24,48 @@ import userRoutes from "./routes/userRoutes.js";
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Middleware
-app.use(cors());
-app.use(express.json({ limit: "3mb" }));
-app.use("/uploads", express.static(UPLOADS_DIR));
+// Build allowed CORS origins from CLIENT_URL plus local dev origins when not in production
+export function getAllowedOrigins() {
+  const configured = (process.env.CLIENT_URL || "")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/$/, ""))
+    .filter(Boolean);
 
-// Connect to MongoDB using the secret MONGO_URI from server/.env
-async function connectDatabase() {
-  const mongoUri = process.env.MONGO_URI;
-
-  if (!mongoUri) {
-    console.warn("MONGO_URI is missing in server/.env. Database is not connected.");
-    return;
+  if (process.env.NODE_ENV !== "production") {
+    return Array.from(
+      new Set([...configured, "http://localhost:5173", "http://127.0.0.1:5173"])
+    );
   }
 
-  try {
-    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
-    console.log("Connected to MongoDB successfully!");
-  } catch (error) {
-    console.error("MongoDB connection failed:", error.message);
-    console.log("Tip: Start local MongoDB or paste your MongoDB Atlas URI into server/.env.");
-  }
+  return configured;
 }
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Allow non-browser requests (health checks, curl, automated tests) with no Origin header
+      if (!origin) return callback(null, true);
+
+      const allowedOrigins = getAllowedOrigins();
+      if (allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(new Error("Origin not allowed by CORS policy"));
+    },
+  })
+);
+
+app.use(express.json({ limit: "3mb" }));
+app.use(
+  "/uploads",
+  express.static(UPLOADS_DIR, {
+    index: false,
+    setHeaders(res) {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+    },
+  })
+);
 
 // Root test route
 app.get("/", (req, res) => {
@@ -77,8 +99,32 @@ app.use("/api/messages", messageRoutes);
 app.use("/api/uploads", uploadRoutes);
 app.use("/api/admin", adminRoutes);
 
-// Start the server and connect to MongoDB
-app.listen(PORT, () => {
-  console.log(`CircleUp server running on http://localhost:${PORT}`);
-  connectDatabase();
-});
+// Connect to MongoDB BEFORE listening so the server never runs without a working database
+export async function startServer() {
+  const mongoUri = process.env.MONGO_URI;
+
+  if (!mongoUri) {
+    console.error("Fatal: MONGO_URI is missing in server/.env.");
+    process.exit(1);
+  }
+
+  try {
+    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 8000 });
+    console.log("Connected to MongoDB successfully!");
+
+    return app.listen(PORT, () => {
+      console.log(`CircleUp server running on http://localhost:${PORT}`);
+    });
+  } catch (error) {
+    console.error("Fatal: MongoDB connection failed:", error.message);
+    process.exit(1);
+  }
+}
+
+const currentFile = fileURLToPath(import.meta.url);
+const entryFile = process.argv[1] ? path.resolve(process.argv[1]) : "";
+if (currentFile === entryFile) {
+  startServer();
+}
+
+export default app;

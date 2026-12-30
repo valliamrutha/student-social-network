@@ -10,6 +10,7 @@ import {
   formatSafeUser,
   hashPassword,
   requireAuth,
+  validatePasswordStrength,
   verifyPassword,
 } from "../utils/auth.js";
 import { createNotification } from "../utils/notifications.js";
@@ -179,10 +180,9 @@ router.put("/password", requireAuth, async (req, res) => {
         .json({ error: "Current password and new password are required." });
     }
 
-    if (newPassword.length < 6) {
-      return res
-        .status(400)
-        .json({ error: "New password must be at least 6 characters." });
+    const passwordError = validatePasswordStrength(newPassword);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError });
     }
 
     if (!verifyPassword(currentPassword, req.user.password)) {

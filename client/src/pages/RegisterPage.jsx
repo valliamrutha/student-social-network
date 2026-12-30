@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { apiRequest } from "../api";
+import { isValidEmail, parseCommaTags, validatePasswordStrength } from "../validation";
 
 function RegisterPage({ onRegisterSuccess, onNavigate }) {
   const [name, setName] = useState("");
@@ -18,15 +19,18 @@ function RegisterPage({ onRegisterSuccess, onNavigate }) {
       return;
     }
 
-    if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
+    if (!isValidEmail(email)) {
+      setError("Please enter a valid email address.");
       return;
     }
 
-    const interests = interestsText
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean);
+    const passwordError = validatePasswordStrength(password);
+    if (passwordError) {
+      setError(passwordError);
+      return;
+    }
+
+    const interests = parseCommaTags(interestsText);
 
     setError("");
     setLoading(true);
@@ -125,7 +129,7 @@ function RegisterPage({ onRegisterSuccess, onNavigate }) {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
+              placeholder="8+ chars (upper, lower, number)"
             />
           </div>
 

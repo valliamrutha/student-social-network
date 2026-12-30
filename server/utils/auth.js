@@ -1,6 +1,57 @@
 import crypto from "node:crypto";
 import User from "../models/User.js";
 
+export const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+// Validate standard email format
+export function isValidEmail(email) {
+  if (typeof email !== "string") return false;
+  const trimmed = email.trim();
+  return trimmed.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
+}
+
+// Enforce strong password policy: 8+ chars, uppercase, lowercase, and a number
+export function validatePasswordStrength(password) {
+  if (typeof password !== "string" || password.length < 8) {
+    return "Password must be at least 8 characters long.";
+  }
+  if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[0-9]/.test(password)) {
+    return "Password must include at least one uppercase letter, one lowercase letter, and one number.";
+  }
+  return "";
+}
+
+// Simple in-memory rate limiter for login attempts (10 failed/repeated attempts per 15 min per IP)
+export function createLoginRateLimiter({
+  windowMs = 15 * 60 * 1000,
+  maxAttempts = 10,
+} = {}) {
+  const attemptsByIp = new Map();
+
+  const middleware = (req, res, next) => {
+    const ip = req.ip || req.socket?.remoteAddress || "unknown";
+    const now = Date.now();
+    const record = attemptsByIp.get(ip);
+
+    if (record && now - record.windowStart < windowMs) {
+      if (record.count >= maxAttempts) {
+        return res.status(429).json({
+          error: "Too many login attempts. Please wait 15 minutes and try again.",
+        });
+      }
+      record.count += 1;
+    } else {
+      attemptsByIp.set(ip, { count: 1, windowStart: now });
+    }
+
+    req.resetLoginRateLimit = () => attemptsByIp.delete(ip);
+    next();
+  };
+
+  middleware.clear = () => attemptsByIp.clear();
+  return middleware;
+}
+
 // Hash a plain-text password with a random 16-byte salt using Node's built-in scrypt
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -77,6 +128,13 @@ export async function requireAuth(req, res, next) {
   try {
     const user = await User.findOne({ sessionToken: token });
     if (!user) {
+      return res.status(401).json({ error: "Session expired. Please log in again." });
+    }
+
+    if (user.sessionExpiresAt && user.sessionExpiresAt < new Date()) {
+      user.sessionToken = "";
+      user.sessionExpiresAt = null;
+      await user.save();
       return res.status(401).json({ error: "Session expired. Please log in again." });
     }
 
